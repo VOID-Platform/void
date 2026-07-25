@@ -188,7 +188,10 @@ services:
   # ──────────────────────────────────────────────
 
   void-server-api:
-    image: ghcr.io/void-hq/void-server@sha256:33ca9e3c1bf8f9c645079a25c36eac605c930aef7e82a62836ae8f1851ea4687
+    image: void-server:latest
+    build:
+      context: ../void-server
+      dockerfile: Dockerfile
     container_name: void-server-api
     restart: always
     depends_on:
@@ -207,7 +210,7 @@ services:
     ports:
       - "${VOID_SERVER_PORT:-3001}:${NODE_API_PORT:-3001}"
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:${NODE_API_PORT:-3001}/health"]
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:${NODE_API_PORT:-3001}/health"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -216,7 +219,10 @@ services:
       - void-storage:/app/storage
 
   void-server-worker:
-    image: ghcr.io/void-hq/void-server@sha256:33ca9e3c1bf8f9c645079a25c36eac605c930aef7e82a62836ae8f1851ea4687
+    image: void-server:latest
+    build:
+      context: ../void-server
+      dockerfile: Dockerfile
     container_name: void-server-worker
     restart: always
     depends_on:
@@ -241,7 +247,10 @@ services:
       - void-storage:/app/storage
 
   void-server-sampling:
-    image: ghcr.io/void-hq/void-server@sha256:33ca9e3c1bf8f9c645079a25c36eac605c930aef7e82a62836ae8f1851ea4687
+    image: void-server:latest
+    build:
+      context: ../void-server
+      dockerfile: Dockerfile
     container_name: void-server-sampling
     restart: always
     depends_on:
@@ -258,7 +267,10 @@ services:
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
 
   void-demo:
-    image: ghcr.io/void-hq/void-demo@sha256:a78bcfc2a516595bbae4252d9223f146315183895676a76028f53967fc63ffe2
+    image: void-demo:latest
+    build:
+      context: ..
+      dockerfile: void-demo/Dockerfile
     container_name: void-demo
     restart: always
     environment:
