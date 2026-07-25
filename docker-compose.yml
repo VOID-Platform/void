@@ -1,0 +1,282 @@
+name: void
+
+services:
+  # ──────────────────────────────────────────────
+  # Infrastructure
+  # ──────────────────────────────────────────────
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: void-postgres
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-void}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-voidpass}
+      POSTGRES_DB: ${POSTGRES_DB:-void_db}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-void} -d ${POSTGRES_DB:-void_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: void-redis
+    restart: always
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - redis-data:/data
+
+  # ──────────────────────────────────────────────
+  # SigNoz (Observability)
+  # ──────────────────────────────────────────────
+
+  signoz-metastore:
+    image: postgres:16
+    container_name: void-signoz-metastore
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: signoz
+      POSTGRES_USER: signoz
+      POSTGRES_PASSWORD: signoz
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U signoz -d signoz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    volumes:
+      - signoz-metastore-data:/var/lib/postgresql/data
+
+  signoz-clickhouse-keeper:
+    image: clickhouse/clickhouse-keeper:25.12.5
+    container_name: void-signoz-clickhouse-keeper
+    hostname: signoz-clickhouse-keeper
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "clickhouse-keeper-client", "-h", "localhost", "-p", "9181", "-q", "ls"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    volumes:
+      - signoz-clickhouse-keeper-data:/var/lib/clickhouse-keeper
+      - ./signoz/telemetrykeeper/clickhousekeeper/keeper_config.xml:/etc/clickhouse-keeper/keeper_config.xml:ro
+
+  signoz-clickhouse:
+    image: clickhouse/clickhouse-server:25.12.5
+    container_name: void-signoz-clickhouse
+    hostname: signoz-clickhouse
+    restart: unless-stopped
+    depends_on:
+      signoz-clickhouse-keeper:
+        condition: service_healthy
+      signoz-clickhouse-user-scripts:
+        condition: service_completed_successfully
+    environment:
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+      CLICKHOUSE_CONFIG: /etc/clickhouse-server/config-0-0.yaml
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8123/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    volumes:
+      - signoz-clickhouse-data:/var/lib/clickhouse
+      - signoz-clickhouse-user-scripts:/var/lib/clickhouse/user_scripts:ro
+      - ./signoz/telemetrystore/clickhouse/config-0-0.yaml:/etc/clickhouse-server/config-0-0.yaml:ro
+      - ./signoz/telemetrystore/clickhouse/functions.yaml:/etc/clickhouse-server/functions.yaml:ro
+
+  signoz-clickhouse-user-scripts:
+    image: clickhouse/clickhouse-server:25.12.5
+    container_name: void-signoz-clickhouse-user-scripts
+    restart: on-failure
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        version="v0.0.1"
+        node_os=$$(uname -s | tr '[:upper:]' '[:lower:]')
+        node_arch=$$(uname -m | sed s/aarch64/arm64/ | sed s/x86_64/amd64/)
+        echo "Fetching histogram-binary for $${node_os}/$${node_arch}"
+        cd /tmp
+        wget -O histogram-quantile.tar.gz "https://github.com/SigNoz/signoz/releases/download/histogram-quantile%2F$${version}/histogram-quantile_$${node_os}_$${node_arch}.tar.gz"
+        tar -xvzf histogram-quantile.tar.gz
+        mv histogram-quantile /var/lib/clickhouse/user_scripts/histogramQuantile
+    volumes:
+      - signoz-clickhouse-user-scripts:/var/lib/clickhouse/user_scripts
+
+  signoz-migrator:
+    image: signoz/signoz-otel-collector:latest
+    container_name: void-signoz-migrator
+    restart: on-failure
+    depends_on:
+      signoz-clickhouse:
+        condition: service_healthy
+    entrypoint: ["/bin/sh"]
+    command:
+      - -c
+      - |
+        /signoz-otel-collector migrate ready &&
+        /signoz-otel-collector migrate bootstrap &&
+        /signoz-otel-collector migrate sync up &&
+        /signoz-otel-collector migrate async up
+    environment:
+      SIGNOZ_OTEL_COLLECTOR_CLICKHOUSE_DSN: tcp://signoz-clickhouse:9000
+      SIGNOZ_OTEL_COLLECTOR_TIMEOUT: 10m
+
+  signoz-otel-collector:
+    image: signoz/signoz-otel-collector:latest
+    container_name: void-signoz-otel-collector
+    restart: unless-stopped
+    depends_on:
+      signoz-clickhouse:
+        condition: service_healthy
+    command:
+      - -c
+      - |
+        /signoz-otel-collector migrate sync check &&
+        /signoz-otel-collector --config=/etc/otel-collector-config.yaml --manager-config=/etc/opamp-config.yaml --copy-path=/var/tmp/collector-config.yaml
+    entrypoint: ["/bin/sh"]
+    environment:
+      SIGNOZ_OTEL_COLLECTOR_CLICKHOUSE_DSN: tcp://signoz-clickhouse:9000
+      SIGNOZ_OTEL_COLLECTOR_TIMEOUT: 10m
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+    volumes:
+      - ./signoz/ingester/ingester.yaml:/etc/otel-collector-config.yaml:ro
+      - ./signoz/ingester/opamp.yaml:/etc/opamp-config.yaml:ro
+
+  signoz:
+    image: signoz/signoz:latest
+    container_name: void-signoz
+    restart: unless-stopped
+    depends_on:
+      signoz-clickhouse:
+        condition: service_healthy
+      signoz-metastore:
+        condition: service_healthy
+    environment:
+      SIGNOZ_SQLSTORE_POSTGRES_DSN: postgres://signoz:signoz@signoz-metastore:5432/signoz?sslmode=disable
+      SIGNOZ_SQLSTORE_PROVIDER: postgres
+      SIGNOZ_TELEMETRYSTORE_CLICKHOUSE_DSN: tcp://signoz-clickhouse:9000
+      SIGNOZ_TELEMETRYSTORE_PROVIDER: clickhouse
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8080/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    ports:
+      - "${SIGNOZ_PORT:-8080}:8080"
+
+  # ──────────────────────────────────────────────
+  # VOID Platform
+  # ──────────────────────────────────────────────
+
+  void-server-api:
+    image: ghcr.io/void-hq/void-server:latest
+    container_name: void-server-api
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      SERVICE: api
+      DATABASE_URL: postgresql://${POSTGRES_USER:-void}:${POSTGRES_PASSWORD:-voidpass}@postgres:5432/${POSTGRES_DB:-void_db}?schema=public
+      REDIS_URL: redis://redis:6379
+      NODE_API_PORT: ${NODE_API_PORT:-3001}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      DEMO_REPOSITRY: ${DEMO_REPOSITRY:-}
+      VOID_DEV_MODE: ${VOID_DEV_MODE:-}
+    ports:
+      - "${VOID_SERVER_PORT:-3001}:3001"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    volumes:
+      - void-storage:/app/storage
+
+  void-server-worker:
+    image: ghcr.io/void-hq/void-server:latest
+    container_name: void-server-worker
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      SERVICE: worker
+      DATABASE_URL: postgresql://${POSTGRES_USER:-void}:${POSTGRES_PASSWORD:-voidpass}@postgres:5432/${POSTGRES_DB:-void_db}?schema=public
+      REDIS_URL: redis://redis:6379
+      EVALUATOR_MODULE: evaluator
+      ISSUE_AGENT_MODULE: issue_agent
+      EVALUATOR_TIMEOUT_MS: 120000
+      ISSUE_AGENT_TIMEOUT_MS: 180000
+      PROMOTION_CONFIDENCE_THRESHOLD: 0.7
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      DEMO_REPOSITRY: ${DEMO_REPOSITRY:-}
+      VOID_DEV_MODE: ${VOID_DEV_MODE:-}
+    volumes:
+      - void-storage:/app/storage
+
+  void-server-sampling:
+    image: ghcr.io/void-hq/void-server:latest
+    container_name: void-server-sampling
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      SERVICE: sampling-consumer
+      DATABASE_URL: postgresql://${POSTGRES_USER:-void}:${POSTGRES_PASSWORD:-voidpass}@postgres:5432/${POSTGRES_DB:-void_db}?schema=public
+      REDIS_URL: redis://redis:6379
+      EVALUATOR_MODULE: evaluator
+      EVALUATOR_TIMEOUT_MS: 120000
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+
+  void-demo:
+    image: ghcr.io/void-hq/void-demo:latest
+    container_name: void-demo
+    restart: always
+    environment:
+      VOID_SERVER_URL: ${VOID_SERVER_URL:-http://void-server-api:3001}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-http://signoz-otel-collector:4318/v1/traces}
+    ports:
+      - "${VOID_DEMO_PORT:-3000}:3000"
+
+  void-docs:
+    image: ghcr.io/void-hq/void-docs:latest
+    container_name: void-docs
+    restart: always
+    ports:
+      - "${VOID_DOCS_PORT:-80}:80"
+
+volumes:
+  postgres-data:
+  redis-data:
+  signoz-metastore-data:
+  signoz-clickhouse-keeper-data:
+  signoz-clickhouse-data:
+  signoz-clickhouse-user-scripts:
+  void-storage:
