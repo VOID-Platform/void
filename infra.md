@@ -228,8 +228,9 @@ docker compose ps postgres
 ### SigNoz not receiving telemetry
 
 1. Verify OTLP collector is running
-2. Check SDK endpoint is `http://localhost:4318/v1/traces`
-3. Ensure no firewall blocking ports 4317/4318
+2. For SDKs on the host machine, use `http://localhost:4318/v1/traces`
+3. For SDKs running inside Compose services, use `http://signoz-otel-collector:4318/v1/traces`
+4. Ensure no firewall blocking ports 4317/4318
 
 ### Memory issues
 
@@ -248,10 +249,10 @@ SigNoz requires significant memory. If containers are OOM-killed:
 
 ```bash
 # Backup
-docker compose exec postgres pg_dump -U void void_db > backup.sql
+docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > backup.sql
 
 # Restore
-docker compose exec -T postgres psql -U void void_db < backup.sql
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"' < backup.sql
 ```
 
 ### Redis
@@ -259,11 +260,13 @@ docker compose exec -T postgres psql -U void void_db < backup.sql
 ```bash
 # Backup
 docker compose exec redis redis-cli BGSAVE
+while docker compose exec redis redis-cli LASTSAVE | xargs -I{} sh -c 'test "$(date +%s)" -lt "{}"'; do sleep 1; done
 docker cp void-redis:/data/dump.rdb ./redis-backup.rdb
 
 # Restore
+docker compose stop redis
 docker cp ./redis-backup.rdb void-redis:/data/dump.rdb
-docker compose restart redis
+docker compose start redis
 ```
 
 ---
@@ -287,5 +290,6 @@ docker image prune -f
 
 - Change default passwords in production
 - Never commit `.env` with real secrets
-- Redis is bound to localhost only by default
+- Redis and PostgreSQL are exposed on all host interfaces by default — bind to 127.0.0.1 in port mappings or enforce authentication alongside an external firewall
+- PostgreSQL uses default credentials (`void`/`voidpass`) — change before production use
 - SigNoz dashboard has no authentication by default — add reverse proxy with auth for production

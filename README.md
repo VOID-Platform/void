@@ -42,10 +42,12 @@ cd void
 
 cp .env.sample .env
 
+# Required: set your Google Gemini API key before starting
+# Edit .env and fill in GOOGLE_API_KEY
 docker compose up
 ```
 
-Everything starts automatically. No additional repositories or manual setup required.
+Containers start automatically once configured. Ensure GOOGLE_API_KEY and any other required values are set in .env before the first startup.
 
 ---
 

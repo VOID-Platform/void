@@ -14,7 +14,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-voidpass}
       POSTGRES_DB: ${POSTGRES_DB:-void_db}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -28,7 +28,7 @@ services:
     container_name: void-redis
     restart: always
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -111,13 +111,15 @@ services:
         echo "Fetching histogram-binary for $${node_os}/$${node_arch}"
         cd /tmp
         wget -O histogram-quantile.tar.gz "https://github.com/SigNoz/signoz/releases/download/histogram-quantile%2F$${version}/histogram-quantile_$${node_os}_$${node_arch}.tar.gz"
+        wget -O checksums.txt "https://github.com/SigNoz/signoz/releases/download/histogram-quantile/v0.0.1/histogram-quantile_0.0.1_checksums.txt"
+        grep "histogram-quantile_$${node_os}_$${node_arch}.tar.gz" checksums.txt | sha256sum -c -
         tar -xvzf histogram-quantile.tar.gz
         mv histogram-quantile /var/lib/clickhouse/user_scripts/histogramQuantile
     volumes:
       - signoz-clickhouse-user-scripts:/var/lib/clickhouse/user_scripts
 
   signoz-migrator:
-    image: signoz/signoz-otel-collector:latest
+    image: signoz/signoz-otel-collector@sha256:7e4e539a73f1f88fbc1cd7e659ab3950908e83ce1f2a37a297452f910d072174
     container_name: void-signoz-migrator
     restart: on-failure
     depends_on:
@@ -136,7 +138,7 @@ services:
       SIGNOZ_OTEL_COLLECTOR_TIMEOUT: 10m
 
   signoz-otel-collector:
-    image: signoz/signoz-otel-collector:latest
+    image: signoz/signoz-otel-collector@sha256:7e4e539a73f1f88fbc1cd7e659ab3950908e83ce1f2a37a297452f910d072174
     container_name: void-signoz-otel-collector
     restart: unless-stopped
     depends_on:
@@ -152,14 +154,14 @@ services:
       SIGNOZ_OTEL_COLLECTOR_CLICKHOUSE_DSN: tcp://signoz-clickhouse:9000
       SIGNOZ_OTEL_COLLECTOR_TIMEOUT: 10m
     ports:
-      - "4317:4317"
-      - "4318:4318"
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
     volumes:
       - ./signoz/ingester/ingester.yaml:/etc/otel-collector-config.yaml:ro
       - ./signoz/ingester/opamp.yaml:/etc/opamp-config.yaml:ro
 
   signoz:
-    image: signoz/signoz:latest
+    image: signoz/signoz@sha256:89d6ab254a02c8feb10d1a9ff0e0979f16eb1b9fedecb5dd169f89b5194a6ef3
     container_name: void-signoz
     restart: unless-stopped
     depends_on:
@@ -186,7 +188,7 @@ services:
   # ──────────────────────────────────────────────
 
   void-server-api:
-    image: ghcr.io/void-hq/void-server:latest
+    image: ghcr.io/void-hq/void-server@sha256:33ca9e3c1bf8f9c645079a25c36eac605c930aef7e82a62836ae8f1851ea4687
     container_name: void-server-api
     restart: always
     depends_on:
@@ -203,9 +205,9 @@ services:
       DEMO_REPOSITRY: ${DEMO_REPOSITRY:-}
       VOID_DEV_MODE: ${VOID_DEV_MODE:-}
     ports:
-      - "${VOID_SERVER_PORT:-3001}:3001"
+      - "${VOID_SERVER_PORT:-3001}:${NODE_API_PORT:-3001}"
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3001/health"]
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:${NODE_API_PORT:-3001}/health"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -214,7 +216,7 @@ services:
       - void-storage:/app/storage
 
   void-server-worker:
-    image: ghcr.io/void-hq/void-server:latest
+    image: ghcr.io/void-hq/void-server@sha256:33ca9e3c1bf8f9c645079a25c36eac605c930aef7e82a62836ae8f1851ea4687
     container_name: void-server-worker
     restart: always
     depends_on:
@@ -239,7 +241,7 @@ services:
       - void-storage:/app/storage
 
   void-server-sampling:
-    image: ghcr.io/void-hq/void-server:latest
+    image: ghcr.io/void-hq/void-server@sha256:33ca9e3c1bf8f9c645079a25c36eac605c930aef7e82a62836ae8f1851ea4687
     container_name: void-server-sampling
     restart: always
     depends_on:
@@ -256,7 +258,7 @@ services:
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
 
   void-demo:
-    image: ghcr.io/void-hq/void-demo:latest
+    image: ghcr.io/void-hq/void-demo@sha256:a78bcfc2a516595bbae4252d9223f146315183895676a76028f53967fc63ffe2
     container_name: void-demo
     restart: always
     environment:
@@ -266,7 +268,7 @@ services:
       - "${VOID_DEMO_PORT:-3000}:3000"
 
   void-docs:
-    image: ghcr.io/void-hq/void-docs:latest
+    image: ghcr.io/void-hq/void-docs@sha256:bbeb65e7bec7b90833d689ca9ca052c30b58fd094192b93422399a5158daf5c9
     container_name: void-docs
     restart: always
     ports:
