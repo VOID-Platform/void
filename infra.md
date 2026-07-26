@@ -15,21 +15,11 @@ VOID uses Docker Compose to orchestrate all platform services. The infrastructur
 ```
 void/
 ├── docker-compose.yml              # Main orchestration file
+├── casting.yaml                    # SigNoz Foundry deployment specification
+├── casting.yaml.lock               # SigNoz Foundry lockfile
 ├── .env.sample                     # Environment configuration template
 ├── README.md                       # Quick start guide
-├── infra.md                        # This file
-│
-└── signoz/                         # SigNoz configuration
-    ├── ingester/
-    │   ├── ingester.yaml           # OpenTelemetry collector config
-    │   └── opamp.yaml              # OpAMP server config
-    ├── telemetrystore/
-    │   └── clickhouse/
-    │       ├── config-0-0.yaml     # ClickHouse server config
-    │       └── functions.yaml      # ClickHouse user functions
-    └── telemetrykeeper/
-        └── clickhousekeeper/
-            └── keeper-0.yaml       # ClickHouse Keeper config
+└── infra.md                        # This file
 ```
 
 ---
