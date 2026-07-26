@@ -264,8 +264,15 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-void}:${POSTGRES_PASSWORD:-voidpass}@postgres:5432/${POSTGRES_DB:-void_db}?schema=public
       REDIS_URL: redis://redis:6379
       EVALUATOR_MODULE: evaluator
+      ISSUE_AGENT_MODULE: issue_agent
       EVALUATOR_TIMEOUT_MS: 120000
+      ISSUE_AGENT_TIMEOUT_MS: 180000
+      PROMOTION_CONFIDENCE_THRESHOLD: 0.7
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      DEMO_REPOSITORY: ${DEMO_REPOSITORY:-${DEMO_REPOSITRY:-}}
+      DEMO_REPOSITRY: ${DEMO_REPOSITRY:-${DEMO_REPOSITORY:-}}
+      VOID_DEV_MODE: ${VOID_DEV_MODE:-}
 
   void-demo:
     image: void-demo:latest
